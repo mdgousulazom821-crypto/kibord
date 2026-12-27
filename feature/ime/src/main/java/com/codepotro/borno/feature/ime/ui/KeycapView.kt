@@ -142,7 +142,9 @@ fun KeycapView(
     gestureTypingEnabled: Boolean = true,
     longPressDelayMs: Long = 300L,
     longPressPrimaryShortcutsEnabled: Boolean = true,
-    longPressPrimaryShortcutsSecondary: Boolean = true
+    longPressPrimaryShortcutsSecondary: Boolean = true,
+    flickCardsEnabled: Boolean = false,
+    onFlickActive: (Boolean) -> Unit = {}
 ) {
     val colorScheme = KiebordTheme.colorScheme
     val density = LocalDensity.current
@@ -157,6 +159,12 @@ fun KeycapView(
     var isPressed by remember { mutableStateOf(false) }
     var isMoreKeysActive by remember { mutableStateOf(false) }
     var keyCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    var flickItems by remember { mutableStateOf<Map<FlickDir, FlickItem>?>(null) }
+    var flickSelected by remember { mutableStateOf(FlickDir.CENTER) }
+    val currentFlickEnabled = rememberUpdatedState(flickCardsEnabled)
+    val flickOpen = flickItems != null
+    val currentOnFlickActive = rememberUpdatedState(onFlickActive)
+    androidx.compose.runtime.LaunchedEffect(flickOpen) { currentOnFlickActive.value(flickOpen) }
 
     // Fully resolved keycap styling from rich themebase or flat color scheme
     val keyVisual = remember(colorScheme, rowIndex, keyIndex, rowRole, charKeyIndex, key, isPressed, showKeyBorders, showKeyShadows, scaleFactor) {
@@ -238,13 +246,13 @@ fun KeycapView(
     val currentShiftState = rememberUpdatedState(shiftState)
 
     val isSpecialNoPopupKey = key.type == KeyType.SPACE || key.commitText == "\u200C" || displaySymbolLabel.contains("ZWNJ") || displaySymbolLabel.contains("\n")
-    val showCircularPopup = showKeyPopups && isPressed && key.type == KeyType.CHARACTER && !isSlidingSymbolMode && !isSlidingShiftMode && !isMoreKeysActive && !isSpecialNoPopupKey
+    val showCircularPopup = showKeyPopups && isPressed && key.type == KeyType.CHARACTER && !isSlidingSymbolMode && !isSlidingShiftMode && !isMoreKeysActive && !isSpecialNoPopupKey && flickItems == null
 
     // Key styling: cleanly toggles between keyborder mode (keycap boxes) and flat mode (no boxes except accent pills)
     Box(
         modifier = modifier
             .fillMaxSize()
-            .zIndex(if (showCircularPopup) 50f else 0f)
+            .zIndex(if (showCircularPopup || flickItems != null) 50f else 0f)
             .onGloballyPositioned { coords ->
                 keyCoordinates = coords
                 onKeyPositioned(key, coords)
@@ -294,6 +302,12 @@ fun KeycapView(
                             } else null
 
                             var isLongPressTriggered = false
+                            flickItems = null
+                            flickSelected = FlickDir.CENTER
+                            var flickAbandoned = false
+                            val flickPath = mutableListOf<Offset>()
+                            val flickBase = if (currentFlickEnabled.value && initialKey.type == KeyType.CHARACTER)
+                                phoneticFlickCards[initialKey.label] else null
                             var isDeleteLongPressActive = false
                             val longPressJob = if ((isSlidingInitiator || isSymbolsToggleKey) && !hasDirectMoreKeysOnSymbolToggle) null else launch {
                                 val delayDuration = if (initialKey.type == KeyType.DELETE) {
@@ -377,6 +391,20 @@ fun KeycapView(
                                 } else if (isSlidingDrag) {
                                     slidingEnded = true
                                     currentOnSlidingEnd.value(delta)
+                                } else if (flickItems != null) {
+                                    change.consume()
+                                    val picked = flickItems?.get(flickSelected)
+                                    if (picked == null) {
+                                        currentOnTap.value(initialKey)
+                                    } else {
+                                        // Letters go one by one, as if typed; a symbol goes whole
+                                        val parts = if (picked.input == picked.label) listOf(picked.input)
+                                            else picked.input.map { it.toString() }
+                                        parts.forEach {
+                                            currentOnTap.value(KeyDef(label = it, commitText = it, shiftedCommitText = it))
+                                        }
+                                    }
+                                    flickItems = null
                                 } else if (wasMoreKeysActive) {
                                     change.consume()
                                     currentOnMoreKeysCommit.value()
@@ -559,6 +587,28 @@ fun KeycapView(
                                 }
                             }
 
+                            // Flick: a short move opens the cards, a longer one stays gesture typing
+                            if (flickBase != null && !flickAbandoned && !isLongPressTriggered && !isGestureTyping) {
+                                flickPath.add(currentPos)
+                                if (currentGestureTypingEnabled.value && distance > with(density) { 56.dp.toPx() }) {
+                                    flickAbandoned = true
+                                    flickItems = null
+                                } else {
+                                    val dir = flickDirection(delta.x, delta.y, with(density) { 14.dp.toPx() })
+                                    if (flickItems != null || dir in flickBase) {
+                                        longPressJob?.cancel()
+                                        flickItems = flickBase
+                                        change.consume()
+                                        val next = if (dir in flickBase) dir else FlickDir.CENTER
+                                        if (next != flickSelected) {
+                                            flickSelected = next
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
+                                        continue
+                                    }
+                                }
+                            }
+
                             // Gesture typing detector on character keys
                             if (currentGestureTypingEnabled.value && initialKey.type == KeyType.CHARACTER && !isMoreKeysActive && !isSlidingDrag) {
                                 val gestureThresholdPx = with(density) { 28.dp.toPx() }
@@ -570,6 +620,7 @@ fun KeycapView(
                                     val coords = keyCoordinates
                                     if (coords != null && coords.isAttached) {
                                         currentOnGestureStart.value(coords, initialDownPos)
+                                        flickPath.forEach { currentOnGestureMove.value(coords, it) }
                                         currentOnGestureMove.value(coords, currentPos)
                                     }
                                 } else if (isGestureTyping) {
@@ -622,6 +673,7 @@ fun KeycapView(
                                 }
                                 isPressed = false
                                 isMoreKeysActive = false
+                                flickItems = null
                             }
                     }
                 }
@@ -878,6 +930,21 @@ fun KeycapView(
             }
         }
     }
+
+        flickItems?.let { items ->
+            FlickCardOverlay(
+                items = items,
+                centerLabel = displaySymbolLabel,
+                selected = flickSelected,
+                keyCoords = keyCoordinates,
+                background = colorScheme.effectiveMoreKeysBackground,
+                foreground = com.codepotro.borno.theme.ThemeColorUtils.ensureContrast(
+                    foregroundColor, colorScheme.effectiveMoreKeysBackground
+                ),
+                accent = foregroundColor,
+                modifier = Modifier.align(Alignment.Center)
+            )
+        }
 
         // Circular Keypress Preview Popup
         if (showCircularPopup) {

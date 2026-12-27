@@ -2093,9 +2093,11 @@ fun KeyboardRootView(
                             isDisplayBornoEasy -> bornoEasyRowHeight
                             else -> standardRowHeight
                         }
+                        var rowHasFlick by remember { mutableStateOf(false) }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .zIndex(if (rowHasFlick) 20f else 0f) // cards draw above next rows
                                 .height(currentRowHeight)
                                 .then(if (isTopNumberRow || isMoreSymbolsTopRow) Modifier.padding(bottom = 1.dp) else Modifier)
                         ) {
@@ -2158,6 +2160,8 @@ fun KeyboardRootView(
                                 longPressDelayMs = longPressDelayMs,
                                 longPressPrimaryShortcutsEnabled = longPressPrimaryShortcutsEnabled,
                                 longPressPrimaryShortcutsSecondary = longPressPrimaryShortcutsSecondary,
+                                flickCardsEnabled = layout.id == "bn_borno" || layout.id == "bn_avro",
+                                onFlickActive = { rowHasFlick = it },
                                 modifier = Modifier
                                     .weight(effectiveKey.widthWeight)
                                     .fillMaxHeight(),
