@@ -54,7 +54,7 @@ fun buildDial(cards: Map<FlickDir, FlickItem>, moreKeys: List<String>): Map<Flic
         val name = actionNames[key.uppercase().removePrefix("ACTION_").removePrefix("ACTION:")]
         dial[free[i]] = FlickItem(name ?: key, key, token = key)
     }
-    return dial.ifEmpty { null }
+    return dial.takeIf { it.isNotEmpty() }
 }
 
 private fun f(label: String, input: String) = FlickItem(label, input)
@@ -83,10 +83,10 @@ val phoneticFlickCards: Map<String, Map<FlickDir, FlickItem>> = mapOf(
     "p" to cards(right = f("ফ", "ph"), down = f("০", "0")),
     "d" to cards(f("ড", "D"), f("ধ", "dh"), f("ৎ", "t``"), f("ঢ", "Dh")),
     "n" to cards(f("ণ", "N"), f("ঙ", "Ng"), f("ং", "ng"), f("ঞ", "NG")),
-    "s" to cards(right = f("শ", "sh"), left = f("ষ", "Sh")),
+    "s" to cards(up = f("স", "s"), right = f("শ", "sh"), left = f("ষ", "Sh")),
     "k" to cards(right = f("খ", "kh")),
     "g" to cards(right = f("ঘ", "gh")),
-    "c" to cards(right = f("ছ", "ch")),
+    "c" to cards(up = f("চ", "c"), right = f("ছ", "ch")),
     "j" to cards(right = f("ঝ", "jh")),
     "b" to cards(right = f("ভ", "bh"))
 )
