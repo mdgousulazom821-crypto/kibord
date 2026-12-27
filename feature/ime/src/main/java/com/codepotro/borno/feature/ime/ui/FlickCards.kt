@@ -54,7 +54,7 @@ fun buildDial(cards: Map<FlickDir, FlickItem>, moreKeys: List<String>): Map<Flic
         val name = actionNames[key.uppercase().removePrefix("ACTION_").removePrefix("ACTION:")]
         dial[free[i]] = FlickItem(name ?: key, key, token = key)
     }
-    return dial.ifEmpty { null }
+    return dial.takeIf { it.isNotEmpty() }
 }
 
 private fun f(label: String, input: String) = FlickItem(label, input)

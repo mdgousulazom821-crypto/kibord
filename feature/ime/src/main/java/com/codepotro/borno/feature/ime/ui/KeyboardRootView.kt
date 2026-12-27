@@ -1970,13 +1970,8 @@ fun KeyboardRootView(
                         }
                     }
 
-                    val handleMoreKeysCommit: () -> Unit = {
-                        val state = moreKeysState
-                        if (state != null) {
-                            val selectedChar = state.items.getOrNull(selectedMoreKeyIndex)
-                                ?: state.items.firstOrNull()
-                            if (!selectedChar.isNullOrEmpty()) {
-                                when (selectedChar) {
+                    val commitMoreKey: (String) -> Unit = { selectedChar ->
+                        when (selectedChar) {
                                     "ACTION_EMOJI", "action:emoji", "EMOJI" -> {
                                         isEmojiOpen = true
                                         isToolsDrawerOpen = false
@@ -2037,6 +2032,15 @@ fun KeyboardRootView(
                                         )
                                     }
                                 }
+                    }
+
+                    val handleMoreKeysCommit: () -> Unit = {
+                        val state = moreKeysState
+                        if (state != null) {
+                            val selectedChar = state.items.getOrNull(selectedMoreKeyIndex)
+                                ?: state.items.firstOrNull()
+                            if (!selectedChar.isNullOrEmpty()) {
+                                commitMoreKey(selectedChar)
                             }
                         }
                         moreKeysState = null
@@ -2162,6 +2166,7 @@ fun KeyboardRootView(
                                 longPressPrimaryShortcutsSecondary = longPressPrimaryShortcutsSecondary,
                                 flickCardsEnabled = layout.id == "bn_borno" || layout.id == "bn_avro",
                                 onFlickActive = { rowHasFlick = it },
+                                onCommitMoreKey = commitMoreKey,
                                 modifier = Modifier
                                     .weight(effectiveKey.widthWeight)
                                     .fillMaxHeight(),

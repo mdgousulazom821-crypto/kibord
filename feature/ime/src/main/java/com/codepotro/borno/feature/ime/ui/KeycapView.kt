@@ -144,7 +144,8 @@ fun KeycapView(
     longPressPrimaryShortcutsEnabled: Boolean = true,
     longPressPrimaryShortcutsSecondary: Boolean = true,
     flickCardsEnabled: Boolean = false,
-    onFlickActive: (Boolean) -> Unit = {}
+    onFlickActive: (Boolean) -> Unit = {},
+    onCommitMoreKey: (String) -> Unit = {}
 ) {
     val colorScheme = KiebordTheme.colorScheme
     val density = LocalDensity.current
@@ -162,6 +163,7 @@ fun KeycapView(
     var flickItems by remember { mutableStateOf<Map<FlickDir, FlickItem>?>(null) }
     var flickSelected by remember { mutableStateOf(FlickDir.CENTER) }
     val currentFlickEnabled = rememberUpdatedState(flickCardsEnabled)
+    val currentOnCommitMoreKey = rememberUpdatedState(onCommitMoreKey)
     val flickOpen = flickItems != null
     val currentOnFlickActive = rememberUpdatedState(onFlickActive)
     androidx.compose.runtime.LaunchedEffect(flickOpen) { currentOnFlickActive.value(flickOpen) }
@@ -306,8 +308,18 @@ fun KeycapView(
                             flickSelected = FlickDir.CENTER
                             var flickAbandoned = false
                             val flickPath = mutableListOf<Offset>()
-                            val flickBase = if (currentFlickEnabled.value && initialKey.type == KeyType.CHARACTER)
-                                phoneticFlickCards[initialKey.label] else null
+                            val dialEnabled = currentFlickEnabled.value && initialKey.type == KeyType.CHARACTER
+                            // Letter/number cards: these also open with a short swipe
+                            val flickBase = if (dialEnabled) phoneticFlickCards[initialKey.label] else null
+                            // Full dial: cards plus the key's usual long-press items
+                            val dial = if (dialEnabled) buildDial(
+                                flickBase.orEmpty(),
+                                initialKey.moreKeys(
+                                    currentShiftState.value,
+                                    includePrimaryShortcuts = currentLongPressPrimaryShortcutsEnabled.value,
+                                    primaryShortcutsSecondary = currentLongPressPrimaryShortcutsSecondary.value
+                                )
+                            ) else null
                             var isDeleteLongPressActive = false
                             val longPressJob = if ((isSlidingInitiator || isSymbolsToggleKey) && !hasDirectMoreKeysOnSymbolToggle) null else launch {
                                 val delayDuration = if (initialKey.type == KeyType.DELETE) {
@@ -324,7 +336,10 @@ fun KeycapView(
                                     includePrimaryShortcuts = currentLongPressPrimaryShortcutsEnabled.value,
                                     primaryShortcutsSecondary = currentLongPressPrimaryShortcutsSecondary.value
                                 )
-                                if (initialKey.type == KeyType.DELETE) {
+                                if (dial != null) {
+                                    flickItems = dial
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                } else if (initialKey.type == KeyType.DELETE) {
                                     isDeleteLongPressActive = true
                                     var repeatCount = 0
                                     while (isActive) {
@@ -394,7 +409,9 @@ fun KeycapView(
                                 } else if (flickItems != null) {
                                     change.consume()
                                     val picked = flickItems?.get(flickSelected)
-                                    if (picked == null) {
+                                    if (picked?.token != null) {
+                                        currentOnCommitMoreKey.value(picked.token)
+                                    } else if (picked == null) {
                                         currentOnTap.value(initialKey)
                                     } else {
                                         // Letters go one by one, as if typed; a symbol goes whole
@@ -587,21 +604,29 @@ fun KeycapView(
                                 }
                             }
 
-                            // Flick: a short move opens the cards, a longer one stays gesture typing
-                            if (flickBase != null && !flickAbandoned && !isLongPressTriggered && !isGestureTyping) {
-                                flickPath.add(currentPos)
-                                if (currentGestureTypingEnabled.value && distance > with(density) { 56.dp.toPx() }) {
+                            // Open dial: the finger's direction picks an item
+                            val openDial = flickItems
+                            val canSwipeOpen = flickBase != null && !flickAbandoned && !isLongPressTriggered && !isGestureTyping
+                            if (openDial != null || canSwipeOpen) {
+                                if (openDial == null) flickPath.add(currentPos)
+                                val tooFar = canSwipeOpen && currentGestureTypingEnabled.value &&
+                                    distance > with(density) { 72.dp.toPx() }
+                                if (tooFar) {
+                                    // Long stroke: this is swipe typing
                                     flickAbandoned = true
                                     flickItems = null
                                 } else {
-                                    val dir = flickDirection(delta.x, delta.y, with(density) { 14.dp.toPx() })
-                                    if (flickItems != null || dir in flickBase) {
-                                        longPressJob?.cancel()
-                                        flickItems = flickBase
+                                    val dead = with(density) { 14.dp.toPx() }
+                                    val slots = openDial?.keys ?: flickBase!!.keys
+                                    val dir = flickDirection(delta.x, delta.y, dead, slots)
+                                    if (openDial != null || dir != FlickDir.CENTER) {
+                                        if (openDial == null) {
+                                            longPressJob?.cancel()
+                                            flickItems = dial
+                                        }
                                         change.consume()
-                                        val next = if (dir in flickBase) dir else FlickDir.CENTER
-                                        if (next != flickSelected) {
-                                            flickSelected = next
+                                        if (dir != flickSelected) {
+                                            flickSelected = dir
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         }
                                         continue
