@@ -23,13 +23,39 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-enum class FlickDir(val dx: Int, val dy: Int) { CENTER(0, 0), UP(0, -1), RIGHT(1, 0), DOWN(0, 1), LEFT(-1, 0) }
+// Order = the order in which free slots get filled
+enum class FlickDir(val dx: Int, val dy: Int) {
+    CENTER(0, 0), UP(0, -1), LEFT(-1, 0), RIGHT(1, 0), DOWN(0, 1),
+    UP_LEFT(-1, -1), UP_RIGHT(1, -1), DOWN_LEFT(-1, 1), DOWN_RIGHT(1, 1)
+}
 
-/** label = shown on the card, input = what is typed into the phonetic engine. */
-data class FlickItem(val label: String, val input: String)
+/** label = shown on the card, input = typed into the engine, token = long-press item. */
+data class FlickItem(val label: String, val input: String, val token: String? = null)
+
+private val actionNames = mapOf(
+    "SELECT_ALL" to "সব", "CUT" to "কাট", "COPY" to "কপি", "PASTE" to "পেস্ট",
+    "UNDO" to "আনডু", "REDO" to "রিডু", "SETTINGS" to "সেটিং",
+    "ONE_HANDED" to "এক হাত", "EMOJI" to "☺", "NEW_LINE" to "↵"
+)
+
+fun buildDial(cards: Map<FlickDir, FlickItem>, moreKeys: List<String>): Map<FlickDir, FlickItem>? {
+    val dial = LinkedHashMap(cards)
+    val free = FlickDir.entries.filter { it != FlickDir.CENTER && it !in cards }
+    val extras = moreKeys.filter { key -> cards.values.none { it.label == key || it.input == key } }
+    // Too many to fit: keep the original popup so nothing gets lost
+    if (extras.size > free.size) return null
+    extras.forEachIndexed { i, key ->
+        val name = actionNames[key.uppercase().removePrefix("ACTION_").removePrefix("ACTION:")]
+        dial[free[i]] = FlickItem(name ?: key, key, token = key)
+    }
+    return dial.ifEmpty { null }
+}
 
 private fun f(label: String, input: String) = FlickItem(label, input)
 
@@ -57,18 +83,24 @@ val phoneticFlickCards: Map<String, Map<FlickDir, FlickItem>> = mapOf(
     "p" to cards(right = f("ফ", "ph"), down = f("০", "0")),
     "d" to cards(f("ড", "D"), f("ধ", "dh"), f("ৎ", "t``"), f("ঢ", "Dh")),
     "n" to cards(f("ণ", "N"), f("ঙ", "Ng"), f("ং", "ng"), f("ঞ", "NG")),
-    "s" to cards(right = f("শ", "sh"), left = f("ষ", "Sh")),
+    "s" to cards(up = f("স", "s"), right = f("শ", "sh"), left = f("ষ", "Sh")),
     "k" to cards(right = f("খ", "kh")),
     "g" to cards(right = f("ঘ", "gh")),
-    "c" to cards(right = f("ছ", "ch")),
+    "c" to cards(up = f("চ", "c"), right = f("ছ", "ch")),
     "j" to cards(right = f("ঝ", "jh")),
     "b" to cards(right = f("ভ", "bh"))
 )
 
-fun flickDirection(dx: Float, dy: Float, deadZone: Float): FlickDir = when {
-    maxOf(abs(dx), abs(dy)) < deadZone -> FlickDir.CENTER
-    abs(dx) > abs(dy) -> if (dx > 0) FlickDir.RIGHT else FlickDir.LEFT
-    else -> if (dy > 0) FlickDir.DOWN else FlickDir.UP
+/** Nearest available slot to the finger's angle. */
+fun flickDirection(dx: Float, dy: Float, deadZone: Float, slots: Set<FlickDir>): FlickDir {
+    if (hypot(dx, dy) < deadZone) return FlickDir.CENTER
+    val angle = atan2(dy, dx)
+    fun diff(d: FlickDir): Float {
+        val a = abs(angle - atan2(d.dy.toFloat(), d.dx.toFloat()))
+        return if (a > PI) (2 * PI).toFloat() - a else a
+    }
+    val best = slots.minByOrNull { diff(it) } ?: return FlickDir.CENTER
+    return if (diff(best) <= PI / 3) best else FlickDir.CENTER
 }
 
 @Composable
@@ -116,7 +148,7 @@ fun FlickCardOverlay(
                     .shadow(4.dp, RoundedCornerShape(10.dp))
                     .background(if (active) accent else background, RoundedCornerShape(10.dp))
             ) {
-                BasicText(label, style = TextStyle(color = if (active) background else foreground, fontSize = 21.sp))
+                BasicText(label, style = TextStyle(color = if (active) background else foreground, fontSize = if (label.length > 2) 14.sp else 21.sp))
             }
         }
     }
